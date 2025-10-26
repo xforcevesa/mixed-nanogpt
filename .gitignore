@@ -1,0 +1,6 @@
+__pycache__
+log/
+edu_fineweb*/
+torchelastic_*/
+nohup.out*
+log*.txt

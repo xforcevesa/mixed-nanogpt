@@ -11,12 +11,14 @@ import os
 import multiprocessing as mp
 import numpy as np
 import tiktoken
-from datasets import load_dataset # pip install datasets
+from datasets import DownloadMode, load_dataset # pip install datasets
 from tqdm import tqdm # pip install tqdm
+
+from transformers import AutoTokenizer
 
 # ------------------------------------------
 local_dir = "edu_fineweb10B"
-remote_name = "sample-10BT"
+remote_name = "CC-MAIN-2025-26"
 shard_size = int(1e8) # 100M tokens per shard, total of 100 shards
 
 # create the cache the local directory if it doesn't exist yet
@@ -24,19 +26,22 @@ DATA_CACHE_DIR = os.path.join(os.path.dirname(__file__), local_dir)
 os.makedirs(DATA_CACHE_DIR, exist_ok=True)
 
 # download the dataset
-fw = load_dataset("HuggingFaceFW/fineweb-edu", name=remote_name, split="train")
+fw = load_dataset("HuggingFaceFW/fineweb-edu", name=remote_name, split="train", download_mode=DownloadMode.REUSE_DATASET_IF_EXISTS, streaming=True)
 
 # init the tokenizer
-enc = tiktoken.get_encoding("gpt2")
-eot = enc._special_tokens['<|endoftext|>'] # end of text token
+# enc = tiktoken.get_encoding("gpt2")
+model_name = "Qwen/Qwen3-0.6B"  # 可以替换为"EleutherAI/pythia-160m"或"meta-llama/Llama-3.2-1B"等，但需要相应权限和资源
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+eot = tokenizer.encode('<|endoftext|>')[0] # end of text token
 def tokenize(doc):
-    # tokenizes a single document and returns a numpy array of uint16 tokens
+    # tokenizes a single document and returns a numpy array of uint32 tokens
     tokens = [eot] # the special <|endoftext|> token delimits all documents
-    tokens.extend(enc.encode_ordinary(doc["text"]))
+    # tokens.extend(enc.encode_ordinary(doc["text"]))
+    tokens.extend(tokenizer.encode(doc["text"]))
     tokens_np = np.array(tokens)
-    assert (0 <= tokens_np).all() and (tokens_np < 2**16).all(), "token dictionary too large for uint16"
-    tokens_np_uint16 = tokens_np.astype(np.uint16)
-    return tokens_np_uint16
+    assert (0 <= tokens_np).all() and (tokens_np < 2**32).all(), "token dictionary too large for uint32"
+    tokens_np_uint32 = tokens_np.astype(np.uint32)
+    return tokens_np_uint32
 
 def write_datafile(filename, tokens_np):
     np.save(filename, tokens_np)
@@ -46,7 +51,7 @@ nprocs = max(1, os.cpu_count()//2)
 with mp.Pool(nprocs) as pool:
     shard_index = 0
     # preallocate buffer to hold current shard
-    all_tokens_np = np.empty((shard_size,), dtype=np.uint16)
+    all_tokens_np = np.empty((shard_size,), dtype=np.uint32)
     token_count = 0
     progress_bar = None
     for tokens in pool.imap(tokenize, fw, chunksize=16):

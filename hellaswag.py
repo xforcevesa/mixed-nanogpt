@@ -28,7 +28,7 @@ The validation set of HellaSwag has a total of 10,042 examples.
 import os
 import json
 import requests
-import tiktoken
+# import tiktoken
 from tqdm import tqdm
 import torch
 import torch.nn as nn
@@ -59,7 +59,11 @@ hellaswags = {
     "test": "https://raw.githubusercontent.com/rowanz/hellaswag/master/data/hellaswag_test.jsonl",
 }
 
-enc = tiktoken.get_encoding("gpt2")
+from transformers import AutoTokenizer
+
+# enc = tiktoken.get_encoding("gpt2")
+model_name = "Qwen/Qwen3-0.6B"  # 可以替换为"EleutherAI/pythia-160m"或"meta-llama/Llama-3.2-1B"等，但需要相应权限和资源
+tokenizer = AutoTokenizer.from_pretrained(model_name)
 
 def download(split):
     """Downloads HellaSwag DATA_CACHE_DIR"""
@@ -89,12 +93,12 @@ def render_example(example):
     }
 
     # gather up all the tokens
-    ctx_tokens = enc.encode(ctx)
+    ctx_tokens = tokenizer.encode(ctx)
     data["ctx_tokens"] = ctx_tokens
     tok_rows = []
     mask_rows = []
     for end in endings:
-        end_tokens = enc.encode(" " + end) # note: prepending " " because GPT-2 tokenizer
+        end_tokens = tokenizer.encode(" " + end) # note: prepending " " because GPT-2 tokenizer
         tok_rows.append(ctx_tokens + end_tokens)
         mask_rows.append([0]*len(ctx_tokens) + [1]*len(end_tokens))
         data["ending_tokens"].append(end_tokens)
@@ -111,7 +115,7 @@ def render_example(example):
 
 def iterate_examples(split):
     # there are 10,042 examples in total in val
-    download(split)
+    # download(split)
     with open(os.path.join(DATA_CACHE_DIR, f"hellaswag_{split}.jsonl"), "r") as f:
         for line in f:
             example = json.loads(line)

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
+from transformers import AutoTokenizer
 from hellaswag import render_example, iterate_examples
 # -----------------------------------------------------------------------------
 
@@ -114,6 +115,10 @@ class GPT(nn.Module):
         # forward the token and posisition embeddings
         pos = torch.arange(0, T, dtype=torch.long, device=idx.device) # shape (T)
         pos_emb = self.transformer.wpe(pos) # position embeddings of shape (T, n_embd)
+        # print((idx < self.config.vocab_size).all(), 'hh', self.config.vocab_size)
+        # print('>>>', tokenizer.decode(idx.detach().cpu()[0]))
+        # print('>>>>', idx[idx >= self.config.vocab_size].detach().cpu())
+        # exit(0)
         tok_emb = self.transformer.wte(idx) # token embeddings of shape (B, T, n_embd)
         x = tok_emb + pos_emb
         # forward the blocks of the transformer
@@ -202,7 +207,6 @@ class GPT(nn.Module):
         return optimizer
 
 # -----------------------------------------------------------------------------
-import tiktoken
 import numpy as np
 
 def load_tokens(filename):
@@ -319,10 +323,11 @@ torch.manual_seed(1337)
 if torch.cuda.is_available():
     torch.cuda.manual_seed(1337)
 
-enc = tiktoken.get_encoding("gpt2")
-
-total_batch_size = 524288 # 2**19, ~0.5M, in number of tokens
-B = 64 # micro batch size
+# enc = tiktoken.get_encoding("gpt2")
+model_name = "Qwen/Qwen3-0.6B"  # 可以替换为"EleutherAI/pythia-160m"或"meta-llama/Llama-3.2-1B"等，但需要相应权限和资源
+tokenizer = AutoTokenizer.from_pretrained(model_name)
+total_batch_size = 524288 // 8 # 2**19, ~0.5M, in number of tokens
+B = 64 // 8 # micro batch size
 T = 1024 # sequence length
 assert total_batch_size % (B * T * ddp_world_size) == 0, "make sure total_batch_size is divisible by B * T * ddp_world_size"
 grad_accum_steps = total_batch_size // (B * T * ddp_world_size)
@@ -336,7 +341,8 @@ val_loader = DataLoaderLite(B=B, T=T, process_rank=ddp_rank, num_processes=ddp_w
 torch.set_float32_matmul_precision('high')
 
 # create model
-model = GPT(GPTConfig(vocab_size=50304))
+# 2 Special Tokens
+model = GPT(GPTConfig(vocab_size=tokenizer.vocab_size + 2))
 # model = GPT.from_pretrained("gpt2") # or init from OpenAI GPT-2
 model.to(device)
 use_compile = False # torch.compile interferes with HellaSwag eval and Generation. TODO fix
@@ -349,7 +355,7 @@ raw_model = model.module if ddp else model # always contains the "raw" unwrapped
 max_lr = 6e-4
 min_lr = max_lr * 0.1
 warmup_steps = 715
-max_steps = 19073 # 19,073 steps is ~1 epoch, if data is 10B tokens and batch size 0.5M tokens
+max_steps = 100000 # 19,073 steps is ~1 epoch, if data is 10B tokens and batch size 0.5M tokens
 def get_lr(it):
     # 1) linear warmup for warmup_iters steps
     if it < warmup_steps:
@@ -448,7 +454,7 @@ for step in range(max_steps):
         model.eval()
         num_return_sequences = 4
         max_length = 32
-        tokens = enc.encode("Hello, I'm a language model,")
+        tokens = tokenizer.encode("Hello, I'm a language model,")
         tokens = torch.tensor(tokens, dtype=torch.long)
         tokens = tokens.unsqueeze(0).repeat(num_return_sequences, 1)
         xgen = tokens.to(device)
@@ -476,7 +482,7 @@ for step in range(max_steps):
         # print the generated text
         for i in range(num_return_sequences):
             tokens = xgen[i, :max_length].tolist()
-            decoded = enc.decode(tokens)
+            decoded = tokenizer.decode(tokens)
             print(f"rank {ddp_rank} sample {i}: {decoded}")
 
     # do one step of the optimization
